@@ -57,7 +57,11 @@ RULES: list[tuple[str, str, re.Pattern[bytes]]] = [
 # Values that look like keys but are placeholders.
 PLACEHOLDER = re.compile(
     rb"(?i)example|placeholder|your[_-]|xxxx|dummy|changeme|redacted|<|\*\*\*|0000000000|test_|fake|sample|unit[-_]?test"
-    rb"|^(?:password|passw0rd|pass|secret|postgres|root|admin|local)$|^arn:aws|^\$\{|^process\.env")
+    rb"|^(?:password|passw0rd|pass|secret|postgres|root|admin|local)$|^arn:aws|^\$\{|^process\.env"
+    # Keys made to ship inside apps and web pages: PostHog project, Stripe and Supabase publishable, RevenueCat.
+    rb"|^(?:phc_|pk_live_|pk_test_|sb_publishable_|appl_|goog_)")
+# An environment variable's name ("HERCULES_APNS_CONFIGURATION"), not its value.
+ENV_NAME = re.compile(rb"[A-Z][A-Z0-9_]+")
 LOCKFILES = ("package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Package.resolved", "Podfile.lock", "go.sum", "Cargo.lock")
 
 
@@ -91,7 +95,7 @@ def scan_bytes(data: bytes, where: str, allow: set[str]) -> list[dict]:
                     continue
                 else:
                     severity = "medium"
-            if rule == "generic-secret-assignment" and where.endswith(LOCKFILES):
+            if rule == "generic-secret-assignment" and (where.endswith(LOCKFILES) or ENV_NAME.fullmatch(value)):
                 continue
             fp = fingerprint(value)
             if fp in allow:
@@ -151,6 +155,10 @@ def scan_git(repo: str, base: str | None) -> list[dict]:
         size = int(header[2])
         data = proc.stdout.read(size)
         proc.stdout.read(1)
+        # Images, archives and other binaries: keys are committed as text. (`path` mode still reads
+        # binaries, for app builds.)
+        if b"\0" in data[:8000]:
+            continue
         for hit in scan_bytes(data, paths[sha], allow):
             hit["blob"] = sha
             hits.append(hit)
